@@ -74,7 +74,7 @@ function end(win) {
   setTimeout(() => {
     $('title').textContent = win ? `🎉 ${hero}, 생일 축하해!` : '앗, 다시 도전!';
     $('msg').textContent = win
-      ? `초코 케이크를 되찾았어요! 🎂\n모은 선물 ${score} / 8개\n오늘 하루가 선물처럼 반짝였길,\n앞으로도 항상 웃는 날이 가득하길 바라. 💝`
+      ? `초코 케이크를 되찾았어요! 🎂\n모은 선물 ${score} / 8개\n오늘 하루가 선물처럼 반짝였길,\n앞으로도 항상 웃는 날이 가득하길 바라. 💝\nTHANK YOU FOR BEING BORN.`
       : `하트를 모두 잃었어요.\n몬스터는 머리 위를 밟으면 사라져요.`;
     $('name').hidden = true;
     $('start').textContent = '다시 하기';

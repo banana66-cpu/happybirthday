@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Birthday Quest - 생일 대모험</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: #2b2150; color: #fff; font-family: "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+    min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 12px; padding: 12px; user-select: none; -webkit-user-select: none; touch-action: manipulation; }
+  #wrap { position: relative; width: 100%; max-width: 800px; }
+  canvas { width: 100%; display: block; border-radius: 14px; border: 4px solid #ffd166; }
+  #panel { position: absolute; inset: 4px; border-radius: 10px; background: rgba(43,33,80,.93);
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
+    text-align: center; padding: 10px; overflow: auto; }
+  h1 { font-size: clamp(20px, 5vw, 38px); color: #ffd166; }
+  p { font-size: clamp(12px, 2.6vw, 17px); line-height: 1.5; white-space: pre-line; }
+  input, button { font: inherit; border-radius: 999px; border: 0; padding: 8px 18px; }
+  input { text-align: center; width: 220px; max-width: 90%; }
+  .go { background: #ff5d8f; color: #fff; font-weight: bold; cursor: pointer; }
+  #pad { display: flex; justify-content: space-between; width: 100%; max-width: 800px; }
+  #pad button { background: #4a3b82; color: #fff; font-size: 24px; padding: 14px 26px; touch-action: none; }
+  #pad div { display: flex; gap: 10px; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="c" width="800" height="450"></canvas>
+  <div id="panel">
+    <h1 id="title">🎂 생일 대모험</h1>
+    <p id="msg">사라진 생일 케이크를 찾아 떠나요!
+몬스터는 피하거나 위에서 밟고, 선물 상자를 모으세요.
+이동 ← → / 점프 스페이스 또는 ↑</p>
+    <input id="name" maxlength="12" placeholder="생일 주인공 이름">
+    <button class="go" id="start">모험 시작</button>
+  </div>
+</div>
+<div id="pad">
+  <div><button data-k="left" aria-label="왼쪽">◀</button><button data-k="right" aria-label="오른쪽">▶</button></div>
+  <button data-k="jump">점프</button>
+</div>
+
+<script>
+const cv = document.getElementById('c'), g = cv.getContext('2d');
+const $ = id => document.getElementById(id);
+const GROUND = 380, BOSS_AT = 3200, END = BOSS_AT + 800;
+const keys = {};
+let p, monsters, gifts, balls, boss, cam, hearts, score, state = 'title', tick = 0, confetti = [], hero = '친구';
+
+function reset() {
+  p = { x: 60, y: GROUND - 46, w: 34, h: 46, vy: 0, on: true, face: 1, safe: 0 };
+  monsters = [500, 850, 1200, 1600, 1950, 2350, 2750].map((x, i) =>
+    ({ x, y: GROUND - 34, w: 36, h: 34, home: x, v: 1.2 + i * .15 }));
+  gifts = [300, 650, 1000, 1400, 1780, 2150, 2550, 2950].map((x, i) =>
+    ({ x, y: i % 2 ? GROUND - 140 : GROUND - 40, w: 30, h: 30 }));
+  boss = { x: BOSS_AT + 560, y: GROUND - 130, w: 150, h: 130, hp: 5, v: -1.5, hurt: 0, cool: 90 };
+  balls = []; confetti = []; cam = 0; hearts = 3; score = 0;
+}
+
+const hit = (a, b) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+
+function damage() {
+  if (p.safe > 0) return;
+  hearts--; p.safe = 90; p.vy = -8; p.on = false;
+  if (hearts <= 0) end(false);
+}
+
+function end(win) {
+  state = win ? 'win' : 'lose';
+  if (win) for (let i = 0; i < 150; i++) confetti.push({ x: Math.random() * 800, y: -Math.random() * 450,
+    v: 1 + Math.random() * 3, c: `hsl(${Math.random() * 360},90%,65%)` });
+  setTimeout(() => {
+    $('title').textContent = win ? `🎉 ${hero}, 생일 축하해!` : '앗, 다시 도전!';
+    $('msg').textContent = win
+      ? `초코 케이크를 되찾았어요! 🎂\n모은 선물 ${score} / 8개\n오늘 하루가 선물처럼 반짝이길,\n올 한 해도 웃는 날이 가득하길 바라요. 💝`
+      : `하트를 모두 잃었어요.\n몬스터는 머리 위를 밟으면 사라져요.`;
+    $('name').hidden = true;
+    $('start').textContent = '다시 하기';
+    $('panel').style.display = 'flex';
+    $('panel').style.background = win ? 'rgba(43,33,80,.75)' : 'rgba(43,33,80,.93)';
+  }, win ? 900 : 300);
+}
+
+function update() {
+  tick++;
+  confetti.forEach(c => { c.y += c.v; if (c.y > 450) c.y = -10; });
+  if (state !== 'play') return;
+
+  if (keys.left) { p.x -= 4.5; p.face = -1; }
+  if (keys.right) { p.x += 4.5; p.face = 1; }
+  if (keys.jump && p.on) { p.vy = -14; p.on = false; }
+  const prevBottom = p.y + p.h;
+  p.vy += .6; p.y += p.vy;
+  if (p.y >= GROUND - p.h) { p.y = GROUND - p.h; p.vy = 0; p.on = true; }
+  const inBoss = cam >= BOSS_AT;
+  p.x = Math.max(inBoss ? BOSS_AT : 0, Math.min(p.x, END - p.w));
+  if (p.safe > 0) p.safe--;
+  cam = Math.max(inBoss ? BOSS_AT : cam, Math.min(Math.max(0, p.x - 300), BOSS_AT));
+
+  gifts = gifts.filter(o => hit(p, o) ? (score++, false) : true);
+
+  monsters = monsters.filter(m => {
+    m.x += m.v;
+    if (Math.abs(m.x - m.home) > 80) m.v *= -1;
+    if (!hit(p, m)) return true;
+    if (p.vy > 0 && prevBottom <= m.y + 14) { p.vy = -10; return false; }
+    damage(); return true;
+  });
+
+  if (cam >= BOSS_AT) {
+    boss.x += boss.v;
+    if (boss.x < BOSS_AT + 200 || boss.x > END - boss.w) boss.v *= -1;
+    if (boss.hurt > 0) boss.hurt--;
+    if (--boss.cool <= 0) {
+      boss.cool = 70 + boss.hp * 12;
+      balls.push({ x: boss.x, y: GROUND - 26, w: 24, h: 24, v: p.x < boss.x ? -5 : 5 });
+    }
+    if (hit(p, boss)) {
+      if (p.vy > 0 && prevBottom <= boss.y + 24) {
+        p.vy = -13;
+        if (!boss.hurt) {
+          boss.hp--; boss.hurt = 50; boss.v *= 1.15;
+          if (!boss.hp) { balls = []; end(true); }
+        }
+      } else if (!boss.hurt) {
+        damage();
+      }
+    }
+  }
+  balls = balls.filter(b => {
+    b.x += b.v;
+    if (hit(p, b)) { damage(); return false; }
+    return b.x > cam - 40 && b.x < cam + 840;
+  });
+}
+
+function emoji(e, x, y, size) {
+  g.font = size + 'px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'bottom';
+  g.fillStyle = '#000';
+  g.fillText(e, x, y + 4);
+}
+function rect(x, y, w, h, c, r = 0) {
+  g.fillStyle = c; g.beginPath();
+  g.roundRect ? g.roundRect(x, y, w, h, r) : g.rect(x, y, w, h);
+  g.fill();
+}
+function circle(x, y, r, c) { g.fillStyle = c; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); }
+
+function drawBoss() {
+  const { x, y, w, h } = boss;
+  if (boss.hurt % 10 > 5) return;
+  rect(x, y + 25, w, h - 25, '#5a2e1b', 16);
+  rect(x, y + 70, w, 12, '#ff8fab');
+  rect(x - 5, y + 18, w + 10, 26, '#3b1c10', 13);
+  for (let i = 0; i < 5; i++) rect(x + 8 + i * 30, y + 30, 14, 24 + (i % 2) * 12, '#3b1c10', 7);
+  for (let i = 0; i < boss.hp; i++) {
+    rect(x + 22 + i * 24, y - 6, 8, 24, '#8ecae6', 3);
+    circle(x + 26 + i * 24, y - 13, 6, tick % 20 < 10 ? '#ffd166' : '#ff9f1c');
+  }
+  [45, 105].forEach(dx => { circle(x + dx, y + 62, 13, '#fff'); circle(x + dx - 3, y + 64, 6, '#111'); });
+  g.strokeStyle = '#fff'; g.lineWidth = 5; g.beginPath();
+  g.moveTo(x + 30, y + 42); g.lineTo(x + 60, y + 52); g.moveTo(x + 120, y + 42); g.lineTo(x + 90, y + 52); g.stroke();
+  rect(x + 48, y + 95, 54, 16, '#1a0a05', 8);
+}
+
+function draw() {
+  const night = cam >= BOSS_AT;
+  rect(0, 0, 800, 450, night ? '#3a2466' : '#9bdcff');
+  for (let i = 0; i < 6; i++) {
+    const x = ((i * 190 - cam * .3) % 1140 + 1140) % 1140 - 150;
+    circle(x + 80, 410, 130, night ? '#53367f' : '#b8e986');
+    emoji(night ? '✨' : '🎈', x, 120 + (i % 3) * 40 + Math.sin(tick / 30 + i) * 6, 30);
+  }
+  g.save(); g.translate(-cam, 0);
+  rect(cam, GROUND, 800, 70, '#8d5a3b');
+  rect(cam, GROUND, 800, 16, '#ff8fab');
+  gifts.forEach(o => emoji('🎁', o.x + 15, o.y + 30 + Math.sin(tick / 15 + o.x) * 3, 32));
+  monsters.forEach(m => emoji('👾', m.x + 18, m.y + 34, 38));
+  if (boss.hp) drawBoss();
+  balls.forEach(b => { circle(b.x + 12, b.y + 12, 13, '#4a2313'); circle(b.x + 8, b.y + 8, 4, '#a86b4c'); });
+  if (p.safe % 12 < 6) {
+    const cx = p.x + p.w / 2;
+    rect(p.x + 4, p.y + 22, 26, 18, '#ff5d8f', 6);
+    rect(p.x + 7, p.y + 38, 8, 8, '#333'); rect(p.x + 19, p.y + 38, 8, 8, '#333');
+    circle(cx, p.y + 15, 13, '#ffd9b3');
+    circle(cx + p.face * 5, p.y + 14, 2.5, '#222');
+    g.fillStyle = '#7b5cff'; g.beginPath();
+    g.moveTo(cx - 10, p.y + 5); g.lineTo(cx, p.y - 18); g.lineTo(cx + 10, p.y + 5); g.fill();
+    circle(cx, p.y - 18, 4, '#ffd166');
+  }
+  g.restore();
+  g.textAlign = 'left'; g.textBaseline = 'top'; g.font = 'bold 22px sans-serif'; g.fillStyle = night ? '#fff' : '#2b2150';
+  g.fillText('❤️'.repeat(Math.max(hearts, 0)) + `   🎁 ${score}/8`, 16, 16);
+  if (night && boss.hp) g.fillText(`👑 거대 초코 케이크  ${'🕯️'.repeat(boss.hp)}`, 16, 48);
+  confetti.forEach(c => rect(c.x, c.y, 7, 11, c.c));
+}
+
+let last = 0, acc = 0;
+function loop(t) {
+  acc += Math.min(t - last, 100); last = t;
+  while (acc >= 1000 / 60) { update(); acc -= 1000 / 60; }
+  draw(); requestAnimationFrame(loop);
+}
+
+$('start').onclick = () => {
+  hero = $('name').value.trim() || '친구';
+  reset(); state = 'play';
+  $('panel').style.display = 'none';
+  $('start').blur();
+};
+
+const map = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'jump', Space: 'jump' };
+addEventListener('keydown', e => {
+  if (state !== 'play' || !map[e.code]) return;
+  keys[map[e.code]] = true; e.preventDefault();
+});
+addEventListener('keyup', e => { if (map[e.code]) keys[map[e.code]] = false; });
+addEventListener('blur', () => Object.keys(keys).forEach(k => keys[k] = false));
+document.querySelectorAll('#pad button').forEach(b => {
+  const set = v => e => { e.preventDefault(); keys[b.dataset.k] = v; };
+  b.addEventListener('pointerdown', set(true));
+  ['pointerup', 'pointercancel', 'pointerleave'].forEach(n => b.addEventListener(n, set(false)));
+  b.addEventListener('contextmenu', e => e.preventDefault());
+});
+
+reset();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
